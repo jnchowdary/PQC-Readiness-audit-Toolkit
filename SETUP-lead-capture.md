@@ -125,7 +125,8 @@ email (domain taken from the email, never typed in; report goes only to that
 inbox). Hostnames come from Certificate Transparency logs: crt.sh, plus SSLMate's
 Cert Spotter API when CERTSPOTTER_API_KEY is set (see SETUP-netlify.md), with a list
 of common names as fallback. Up to 24 hosts per scan, checked in one parallel round. Mail
-servers are listed but not checked (hosting networks usually block outbound port 25).
+servers (up to 5) are checked over STARTTLS on port 25 in parallel (lib/mail.js). If the
+hosting network blocks port 25, the report says they couldn't be reached instead.
 
 Setup: run `supabase/estate.sql` once in Supabase. Leads land in the
 `estate_scans` table (same pipeline columns as `leads`). Limits: one scan per

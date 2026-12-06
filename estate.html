@@ -145,8 +145,9 @@ const ISSUE = {
   RSA_WEAK:     ["t-vuln", "RSA under 2048"],
   CERT_EXPIRED: ["t-vuln", "Certificate expired"],
   CERT_SOON:    ["t-warn", "Expires in 30 days"],
+  MAIL_NO_TLS:  ["t-vuln", "No encryption (no STARTTLS)"],
 };
-const WEIGHT = { CERT_EXPIRED: 50, TLS_OLD: 40, RSA_WEAK: 40, CERT_SOON: 20, PQ_NO: 10, TLS_12: 5, PQ_UNKNOWN: 3 };
+const WEIGHT = { MAIL_NO_TLS: 60, CERT_EXPIRED: 50, TLS_OLD: 40, RSA_WEAK: 40, CERT_SOON: 20, PQ_NO: 10, TLS_12: 5, PQ_UNKNOWN: 3 };
 
 $("#pdf").addEventListener("click", () => window.print());
 load();
@@ -176,6 +177,7 @@ function actionsFor(s, hosts){
   const attention = hosts.filter(h => h.status === "ok");
   if(s.certExpired) a.push([`Renew ${plural(s.certExpired, "expired certificate")}`, "Visitors to these endpoints already see security warnings. This is today's problem, before any quantum question."]);
   if(s.tlsOld) a.push([`Switch off TLS 1.0 and 1.1 on ${plural(s.tlsOld, "endpoint")}`, "Deprecated versions fail today's security baseline. Usually a single configuration change on the server, load balancer or CDN."]);
+  if(s.mailNoTls) a.push([`Turn on STARTTLS encryption on ${plural(s.mailNoTls, "mail server")}`, "Email to and from these servers can travel unencrypted today, readable by anyone on the network path. Fix this before any quantum work."]);
   if(s.rsaWeak) a.push([`Replace ${plural(s.rsaWeak, "certificate")} whose RSA key is under 2048 bits`, "Below today's minimum, regardless of quantum risk."]);
   if(s.pqNo){
     const pct = s.https ? Math.round(100 * s.pqNo / s.https) : 0;
@@ -184,6 +186,8 @@ function actionsFor(s, hosts){
       (s.tls12 ? `${plural(s.tls12, "endpoint")} still ${s.tls12 === 1 ? "runs" : "run"} TLS 1.2 and must move to TLS 1.3 first. ` : "") +
       "On current platforms this is often an upgrade or configuration change, not a project. Where several endpoints share a CDN or load balancer, one change covers them all."]);
   }
+  if(s.mailPqNo) a.push([`Ask about post-quantum key exchange on ${plural(s.mailPqNo, "mail server")}`,
+    "Email is a prime harvest-now-decrypt-later target. Self-run mail servers usually get it through a software upgrade; hosted services (Microsoft 365, Google Workspace, Zoho and others) control it themselves, so ask them for their timeline."]);
   if(s.certSoon) a.push([`Automate renewal for ${plural(s.certSoon, "certificate")} expiring within 30 days`, "Manual renewals are how certificates lapse."]);
   if(s.pqUnknown) a.push([`Ask your hosting providers about ${plural(s.pqUnknown, "endpoint")} we couldn't confirm`, "We couldn't confirm post-quantum support from outside. A quick yes or no from the provider settles it."]);
   if(s.privateAddr) a.push([`Review ${plural(s.privateAddr, "public DNS name")} pointing to internal addresses`, "They reveal internal structure to anyone who looks, and the systems behind them can't be checked from outside."]);
@@ -231,12 +235,38 @@ function render(data){
   if(priv.length) notChecked.push(`<div class="finding"><div class="head"><span class="k">Internal addresses in public DNS (${priv.length})</span><span class="tag t-warn">Review</span></div>
      <p class="sub">These public names point to private network addresses, so they can't be checked from outside, and they reveal internal structure to anyone who looks.</p>
      ${list(priv, h => esc(h.host))}</div>`);
-  if((R.mx||[]).length) notChecked.push(`<div class="finding"><div class="head"><span class="k">Mail servers (${R.mx.length})</span><span class="tag t-info">Not checked</span></div>
+  if((R.mx||[]).length && !R.mail) notChecked.push(`<div class="finding"><div class="head"><span class="k">Mail servers (${R.mx.length})</span><span class="tag t-info">Not checked</span></div>
      <p class="sub">Email is a prime harvest-now-decrypt-later target. Mail servers negotiate encryption over STARTTLS on port 25, which this online scanner can't test. A full audit covers them.</p>
      ${list(R.mx, m => esc(m))}</div>`);
   if(s.overCap) notChecked.push(`<div class="finding"><div class="head"><span class="k">Not scanned: over the ${R.limits ? R.limits.maxHosts : 40}-endpoint limit (${s.overCap})</span></div>
      <p class="sub">Your estate is larger than this free scan covers. ${s.overCap > (R.overCapSample||[]).length ? "First " + (R.overCapSample||[]).length + " shown." : ""}</p>
      ${list(R.overCapSample || [], h => esc(h))}</div>`);
+
+  // Mail servers: checked the way other mail servers connect (SMTP on port 25,
+  // upgraded to encryption with STARTTLS).
+  let mailHtml = "";
+  if (R.mail) {
+    const score = (m) => (m.issues || []).reduce((t, i) => t + (WEIGHT[i] || 0), 0);
+    const mail = R.mail.slice().sort((a, b) => score(b) - score(a));
+    const STATUS = { no_starttls: "No STARTTLS offered", unreachable: "Couldn't connect on port 25", tls_failed: "STARTTLS offered but the TLS handshake failed", private: "Points to a private address", no_dns: "Name doesn't resolve" };
+    const mrows = mail.map(m => m.status === "ok" ? `<tr>
+        <td class="h">${esc(m.host).replace(/\./g, ".<wbr>")}</td>
+        <td>${esc((m.tlsVersion||"n/a").replace("TLSv","TLS "))}</td>
+        <td>${m.pq === true ? '<span class="tag t-ok">Post-quantum</span>' : esc(m.kx || "n/a")}</td>
+        <td>${esc(m.certKey || "n/a")}</td>
+        <td>${esc(date(m.certExpiry))}</td>
+        <td>${tags(m)}</td></tr>` : `<tr>
+        <td class="h">${esc(m.host).replace(/\./g, ".<wbr>")}</td>
+        <td colspan="4" style="color:var(--mute)">${esc(STATUS[m.status] || m.status)}</td>
+        <td>${m.status === "no_starttls" ? tags(m) : '<span class="tag t-info">Not checked</span>'}</td></tr>`).join("");
+    mailHtml = `<h2>Mail servers</h2>
+      <p class="sub">Checked the way other mail servers connect: SMTP on port 25, upgraded to encryption with STARTTLS. Email is a prime harvest-now-decrypt-later target.</p>
+      ${s.mailBlocked ? `<div class="finding"><div class="head"><span class="k">Mail servers couldn't be reached from our scanner</span><span class="tag t-info">Not checked</span></div>
+        <p class="sub">None of these servers accepted a connection on port 25 from our scanning network. Hosting networks commonly block outbound mail connections, so this says nothing about your servers. A full audit checks them from a network that allows port 25.</p></div>` : ""}
+      <div class="tablewrap"><table>
+      <thead><tr><th>Mail server</th><th>TLS</th><th>Key exchange</th><th>Certificate</th><th>Expires</th><th>Findings</th></tr></thead>
+      <tbody>${mrows}</tbody></table></div>`;
+  }
 
   const actions = actionsFor(s, hosts);
   const m2031 = pct === 100
@@ -270,6 +300,8 @@ function render(data){
       <thead><tr><th>Endpoint</th><th>TLS</th><th>Key exchange</th><th>Certificate</th><th>Expires</th><th>Findings</th></tr></thead>
       <tbody>${rows}</tbody></table></div>` : '<p class="limits">No endpoints completed a secure connection.</p>'}
 
+    ${mailHtml}
+
     ${notChecked.length ? `<h2>Found but not checked</h2>${notChecked.join("")}` : ""}
 
     <div class="timeline-wrap"><h2>Where your public estate sits against the NCSC timeline</h2>
@@ -285,7 +317,7 @@ function render(data){
     <p class="limits">${R.source === "ct"
       ? "We found your public hostnames in Certificate Transparency logs, the public record of every TLS certificate issued for your domain, then checked each one that still exists in DNS."
       : "The Certificate Transparency service was unavailable when this scan ran, so we checked a list of common hostnames (www, mail, vpn, portal and others) instead. A repeat scan may find more."}
-      Each endpoint was checked from outside, exactly as any visitor's browser would connect. The scan can't see internal systems, code,
+      Each endpoint was checked from outside, exactly as any visitor's browser would connect.${R.mail && !s.mailBlocked ? " Mail servers were checked the way other mail servers connect to them, over STARTTLS on port 25." : ""} The scan can't see internal systems, code,
       document and code signing, key management, suppliers, or how long your data must stay confidential. Those decide what to fix first,
       and they are what a full Diarka PQC Readiness Audit covers.</p>
 
