@@ -128,7 +128,7 @@
     <div class="hint">We read only what any browser already negotiates with the site. The instant check needs no login and stores nothing.</div>
     <div class="samplebanner" id="sampleBanner" style="display:none">
       <b>SAMPLE MODE.</b> No live scanner is connected, so results below are an illustrative example,
-      not a real scan of the domain entered. Set API_BASE in the page, or open it from its Vercel URL, to make this live.
+      not a real scan of the domain entered. Set API_BASE in the page, or open it from its Netlify address, to make this live.
     </div>
   </div>
 
@@ -160,10 +160,10 @@
 <script>
 /* ============================================================================
    CONFIG
-   API_BASE: leave "" when this page is served by the same Vercel project as
-   api/pqc-check.js (recommended). When the page lives elsewhere, e.g. on
-   diarkaquantum.co.uk or opened as a local file, set it to the Vercel URL,
-   e.g. "https://diarka-pqc-check.vercel.app".
+   API_BASE: leave "" when this page is served by the same Netlify site as
+   the API (recommended). When the page lives elsewhere, e.g. on
+   diarkaquantum.co.uk or opened as a local file, set it to that site's
+   address, e.g. "https://pqc.diarkaquantum.co.uk".
 ============================================================================ */
 const API_BASE = "";
 const CONTACT_EMAIL = "nageshj@diarkaquantum.co.uk";

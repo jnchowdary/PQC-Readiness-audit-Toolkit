@@ -21,3 +21,8 @@ Environment variables to set in Netlify (Project configuration > Environment
 variables), same names and values as on Vercel:
 - Secret: SUPABASE_SECRET_KEY, RESEND_API_KEY, IP_HASH_SALT, CRON_SECRET
 - Plain: SUPABASE_URL, REPORT_FROM, NOTIFY_EMAIL, CONTACT_EMAIL, PUBLIC_BASE_URL
+- Optional secret: CERTSPOTTER_API_KEY. A free SSLMate account key for the
+  Certificate Search API (api.certspotter.com). Estate scans then query it
+  alongside crt.sh and merge the hostnames; without it they use crt.sh only.
+  The free plan allows 10 whole-domain lookups an hour; over that, a scan
+  quietly uses crt.sh alone.
