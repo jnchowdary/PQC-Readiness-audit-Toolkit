@@ -111,6 +111,8 @@
   .cols{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   @media (max-width:700px){ .tiles{grid-template-columns:repeat(2,1fr)} .cols{grid-template-columns:1fr} }
   @media print{ .tablewrap{overflow:visible} table{font-size:10.5px} td,th{padding:7px 8px} td.h{font-size:10.5px;min-width:0} .tiles{grid-template-columns:repeat(4,1fr)} th{background:#eef1f8} .n.ok,.n.bad,.n.warn{-webkit-print-color-adjust:exact;print-color-adjust:exact} .n.ok{color:#0f6e48} .n.bad{color:#b3261e} .n.warn{color:#8a5a00} }
+  /* Stop the font turning "768x25519" into a multiplication sign in algorithm names. */
+  td, .sub, .finding { font-feature-settings: "calt" 0; }
 </style>
 </head>
 <body>
@@ -184,6 +186,12 @@ function actionsFor(s, hosts){
       (s.tls12 ? `${plural(s.tls12, "endpoint")} still ${s.tls12 === 1 ? "runs" : "run"} TLS 1.2 and must move to TLS 1.3 first. ` : "") +
       "On current platforms this is often an upgrade or configuration change, not a project. Where several endpoints share a CDN or load balancer, one change covers them all."]);
   }
+  if(s.sshClassical) a.push([`Enable post-quantum key exchange on ${plural(s.sshClassical, "SSH server")}`,
+    "SSH carries administrator sessions and file transfers, which are long-lived secrets. OpenSSH 9.9 and later supports hybrid ML-KEM (mlkem768x25519-sha256) and uses it by default from version 10.0; an upgrade usually covers it."]);
+  if(s.dkimWeak) a.push([`Replace ${plural(s.dkimWeak, "DKIM email-signing key")} under 2048 bits`, "1024-bit RSA keys are below today's minimum, so your outgoing email signatures are easier to forge. Your email provider can issue a 2048-bit key."]);
+  if(s.sshSha1) a.push([`Switch off SHA-1 algorithms on ${plural(s.sshSha1, "SSH server")}`, "SHA-1 key exchange or host-key signatures are deprecated today, before any quantum question."]);
+  if(s.dnssecWeak) a.push(["Move DNSSEC signing to a current algorithm", "Your DNS is signed with a deprecated algorithm (SHA-1, MD5, DSA or GOST based). Your DNS provider can roll the keys to ECDSAP256SHA256."]);
+  if(s.sshV1) a.push([`Switch off SSH protocol version 1 on ${plural(s.sshV1, "server")}`, "SSH version 1 has been broken for decades. Modern servers disable it by default; an upgrade or a one-line configuration change removes it."]);
   if(s.certSoon) a.push([`Automate renewal for ${plural(s.certSoon, "certificate")} expiring within 30 days`, "Manual renewals are how certificates lapse."]);
   if(s.pqUnknown) a.push([`Ask your hosting providers about ${plural(s.pqUnknown, "endpoint")} we couldn't confirm`, "We couldn't confirm post-quantum support from outside. A quick yes or no from the provider settles it."]);
   if(s.privateAddr) a.push([`Review ${plural(s.privateAddr, "public DNS name")} pointing to internal addresses`, "They reveal internal structure to anyone who looks, and the systems behind them can't be checked from outside."]);
@@ -238,6 +246,45 @@ function render(data){
      <p class="sub">Your estate is larger than this free scan covers. ${s.overCap > (R.overCapSample||[]).length ? "First " + (R.overCapSample||[]).length + " shown." : ""}</p>
      ${list(R.overCapSample || [], h => esc(h))}</div>`);
 
+  // SSH servers (reports made before this check have no R.ssh)
+  const sshList = R.ssh || [];
+  const SSH_TAG = {
+    SSH_PQ_NO: ["t-vuln", "Classical key exchange"], SSH_PQ_NOT_NIST: ["t-warn", "Not NIST standard"],
+    SSH_SHA1_KEX: ["t-vuln", "SHA-1 key exchange"], SSH_SHA1_HOSTKEY: ["t-warn", "SHA-1 host keys"], SSH_V1: ["t-vuln", "SSH version 1"],
+  };
+  const sshRows = sshList.map(x => `<tr>
+      <td class="h">${x.hosts.map(h => esc(h).replace(/\./g, ".<wbr>")).join("<br>")}</td>
+      <td>${esc((x.banner || "").replace(/^SSH-[\d.]+-/, "") || "n/a")}</td>
+      <td>${x.pq ? `<span class="tag ${x.issues.includes("SSH_PQ_NOT_NIST") ? "t-warn" : "t-ok"}">Post-quantum</span> ${esc(x.pqAlg || "")}` : "Classical only"}</td>
+      <td>${x.issues.filter(i => SSH_TAG[i] && i !== "SSH_PQ_NO").map(i => `<span class="tag ${SSH_TAG[i][0]}">${SSH_TAG[i][1]}</span>`).join("") || (x.pq && !x.issues.length ? '<span class="tag t-ok">No issues</span>' : "")}</td></tr>`).join("");
+  const sshNote = s.sshStatus === "failed" ? "The SSH check couldn't complete when this scan ran, so SSH servers aren't shown. A repeat scan may succeed."
+    : s.sshStatus === "incomplete" ? "Some hostnames couldn't be looked up when this scan ran, so SSH servers behind them may be missing." : "";
+  const sshSection = !R.ssh ? "" : s.sshStatus === "failed" ? `<h2>SSH servers</h2><p class="sub">${sshNote}</p>` : sshList.length ? `<h2>SSH servers</h2>
+    <p class="sub">We connected to port 22 on the public addresses behind your hostnames and read the key-exchange methods each SSH server offers before login. No login was attempted. ML-KEM (mlkem768x25519-sha256) is the NIST-standard post-quantum option; sntrup761 is post-quantum but not a NIST standard.</p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Hostnames</th><th>Software</th><th>Key exchange</th><th>Findings</th></tr></thead>
+      <tbody>${sshRows}</tbody></table></div>${sshNote ? `<p class="sub">${sshNote}</p>` : ""}`
+    : `<h2>SSH servers</h2><p class="sub">No SSH server answered on port 22 at the public addresses we checked. That is usual for web estates behind a CDN.${sshNote ? " " + sshNote : ""}</p>`;
+
+  // Signing keys in DNS (DNSSEC and DKIM)
+  const sg = R.signing;
+  let signingSection = "";
+  if(sg){
+    const dn = sg.dnssec || {}, dk = (sg.dkim && sg.dkim.keys) || [];
+    const dnLine = dn.status === "signed"
+      ? `Signed with ${esc((dn.algorithms || []).join(", "))}${(dn.issues || []).includes("DNSSEC_WEAK") ? ' <span class="tag t-vuln">Deprecated algorithm</span>' : ""}`
+      : dn.status === "unvalidated" ? `Keys published (${esc((dn.algorithms || []).join(", "))}) but the chain doesn't validate, so DNSSEC isn't protecting your DNS. Usually a missing DS record at your registrar.${(dn.issues || []).includes("DNSSEC_WEAK") ? ' <span class="tag t-vuln">Deprecated algorithm</span>' : ""} <span class="tag t-warn">Not active</span>`
+      : dn.status === "unsigned" ? "Not signed (DNSSEC is not enabled)" : "Couldn't be checked when this scan ran";
+    const dkLines = dk.length
+      ? dk.map(k => `<li><b>${esc(k.selector)}</b>: ${esc(k.keyType)}${k.keySize ? "-" + esc(k.keySize) : ""}${(k.issues || []).includes("DKIM_RSA_WEAK") ? ' <span class="tag t-vuln">RSA under 2048</span>' : ""}</li>`).join("")
+      : `<li>No key found under the ${esc((sg.dkim && sg.dkim.checked) || "")} common selector names we tried. Your provider may use another name.</li>`;
+    const dkNote = sg.dkim && sg.dkim.failed ? `<p class="sub">${plural(sg.dkim.failed, "lookup")} failed or timed out when this scan ran, so some keys may be missing.</p>` : "";
+    signingSection = `<h2>Signing keys in DNS</h2>
+      <p class="sub">DNSSEC signs your DNS answers; DKIM signs your outgoing email. Both are classical everywhere today, which is expected: signatures aren't a harvest-now-decrypt-later risk, and post-quantum versions aren't in general use yet. They belong in your inventory for the 2035 milestone, and weak keys are worth fixing now.</p>
+      <div class="finding"><div class="head"><span class="k">DNSSEC</span></div><p class="sub">${dnLine}</p></div>
+      <div class="finding"><div class="head"><span class="k">DKIM email signing (${dk.length} found)</span></div><ul class="plain">${dkLines}</ul>${dkNote}</div>`;
+  }
+
   const actions = actionsFor(s, hosts);
   const m2031 = pct === 100
     ? "Key exchange across your public web estate is done. Internal systems and mail decide whether you meet this milestone."
@@ -270,6 +317,9 @@ function render(data){
       <thead><tr><th>Endpoint</th><th>TLS</th><th>Key exchange</th><th>Certificate</th><th>Expires</th><th>Findings</th></tr></thead>
       <tbody>${rows}</tbody></table></div>` : '<p class="limits">No endpoints completed a secure connection.</p>'}
 
+    ${sshSection}
+    ${signingSection}
+
     ${notChecked.length ? `<h2>Found but not checked</h2>${notChecked.join("")}` : ""}
 
     <div class="timeline-wrap"><h2>Where your public estate sits against the NCSC timeline</h2>
@@ -285,7 +335,7 @@ function render(data){
     <p class="limits">${R.source === "ct"
       ? "We found your public hostnames in Certificate Transparency logs, the public record of every TLS certificate issued for your domain, then checked each one that still exists in DNS."
       : "The Certificate Transparency service was unavailable when this scan ran, so we checked a list of common hostnames (www, mail, vpn, portal and others) instead. A repeat scan may find more."}
-      Each endpoint was checked from outside, exactly as any visitor's browser would connect. The scan can't see internal systems, code,
+      Each endpoint was checked from outside, exactly as any visitor's browser would connect.${R.ssh ? " SSH servers were read on port 22 without logging in, and signing keys were read from public DNS." : ""} The scan can't see internal systems, code,
       document and code signing, key management, suppliers, or how long your data must stay confidential. Those decide what to fix first,
       and they are what a full Diarka PQC Readiness Audit covers.</p>
 
