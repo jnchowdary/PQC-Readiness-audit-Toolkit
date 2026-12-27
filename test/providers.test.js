@@ -24,7 +24,7 @@ test("Headers: known providers are recognised, plain servers are not", () => {
 test("identifyHost: CNAME wins over headers, and unknowns are never guessed", async () => {
   const cname = (map) => async (n) => { if (map[n]) return [map[n]]; throw Object.assign(new Error("no"), { code: "ENODATA" }); };
   const zd = await providers.identifyHost("help.firm.co.uk", {
-    resolveCname: cname({ "help.firm.co.uk": "firm.zendesk.com" }),
+    resolveCname: cname({ "help.firm.co.uk": "firm.zendesk.com" }), resolve4: async () => [],
     fetchHeaders: async () => ({ "cf-ray": "x" }),
   });
   assert.deepStrictEqual([zd.provider, zd.kind, zd.evidence], ["Zendesk", "saas", "CNAME firm.zendesk.com"]);
@@ -35,14 +35,25 @@ test("identifyHost: CNAME wins over headers, and unknowns are never guessed", as
   });
   assert.strictEqual(chained.provider, "Akamai");
 
-  const nf = await providers.identifyHost("pqc.firm.co.uk", { resolveCname: cname({}), fetchHeaders: async () => ({ "x-nf-request-id": "1", server: "Netlify" }) });
+  const nf = await providers.identifyHost("pqc.firm.co.uk", { resolveCname: cname({}), resolve4: async () => [], fetchHeaders: async () => ({ "x-nf-request-id": "1", server: "Netlify" }) });
   assert.deepStrictEqual([nf.provider, nf.evidence], ["Netlify", "x-nf-request-id header"]);
 
-  const own = await providers.identifyHost("vpn.firm.co.uk", { resolveCname: cname({}), fetchHeaders: async () => ({ server: "nginx/1.18.0" }) });
+  const own = await providers.identifyHost("vpn.firm.co.uk", { resolveCname: cname({}), resolve4: async () => [], fetchHeaders: async () => ({ server: "nginx/1.18.0" }) });
   assert.deepStrictEqual([own.provider, own.server], [null, "nginx/1.18.0"]);
 
-  const none = await providers.identifyHost("x.firm.co.uk", { resolveCname: cname({}), fetchHeaders: async () => { throw new Error("boom"); } });
+  const none = await providers.identifyHost("x.firm.co.uk", { resolveCname: cname({}), resolve4: async () => [], fetchHeaders: async () => { throw new Error("boom"); } });
   assert.deepStrictEqual([none.provider, none.server], [null, null]);
+});
+
+test("identifyHost: a GitHub Pages apex is GitHub Pages, not Fastly", async () => {
+  const noCname = async () => { throw Object.assign(new Error("no"), { code: "ENODATA" }); };
+  const fastlyHeaders = async () => ({ "x-served-by": "cache-lhr-egll1980062-LHR", via: "1.1 varnish", "x-fastly-request-id": "abc" });
+  const gh = await providers.identifyHost("firm.co.uk", { resolveCname: noCname, resolve4: async () => ["185.199.110.153", "185.199.108.153"], fetchHeaders: fastlyHeaders });
+  assert.deepStrictEqual([gh.provider, gh.evidence], ["GitHub Pages", "address 185.199.110.153"]);
+  const fastly = await providers.identifyHost("cdn.firm.co.uk", { resolveCname: noCname, resolve4: async () => ["151.101.1.1"], fetchHeaders: fastlyHeaders });
+  assert.strictEqual(fastly.provider, "Fastly");
+  const nl = await providers.identifyHost("firm.co.uk", { resolveCname: noCname, resolve4: async () => ["75.2.60.5"], fetchHeaders: async () => null });
+  assert.strictEqual(nl.provider, "Netlify");
 });
 
 test("CNAME chain: loops and slow resolvers stop", async () => {
