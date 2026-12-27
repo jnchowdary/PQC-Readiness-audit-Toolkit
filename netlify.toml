@@ -2,9 +2,9 @@
 # The same repo still deploys on Vercel (vercel.json) until the switch-over.
 
 [build]
-  # Publish only the three pages. lib/, api/, supabase/ and the docs are
+  # Publish only the four pages. lib/, api/, supabase/ and the docs are
   # never served as files.
-  command = "mkdir -p dist && cp pqc-check.html report.html estate.html dist/"
+  command = "mkdir -p dist && cp pqc-check.html report.html estate.html board.html dist/"
   publish = "dist"
 
 [functions]

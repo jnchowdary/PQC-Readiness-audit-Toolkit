@@ -16,13 +16,21 @@
 //   - The scan runs inside this request (up to about a minute; maxDuration is
 //     set in vercel.json). A failed scan or email saves nothing.
 //
+// POST /api/estate   body: {"token":"<report token>","answers":{...}}
+//   Saves the visitor's answers to the eight inside-view questions
+//   (lib/inside.js) with the report, plus the assessment built from them.
+//   The report token is the only credential: whoever holds the report link
+//   can answer. Answers can be changed up to MAX_INSIDE_SAVES times.
+//
 // GET /api/estate?t=<token>
-//   Returns the stored result for estate.html.
+//   Returns the stored result (including any inside view) and the question
+//   list, for estate.html and board.html.
 
 const crypto = require("crypto");
 const scan = require("../lib/scan");
 const estate = require("../lib/estate");
 const rules = require("../lib/lead-rules");
+const inside = require("../lib/inside");
 const supabase = require("../lib/supabase");
 const mailer = require("../lib/mailer");
 const { applyCors, clientIp, jsonBody, hashIp } = require("../lib/http");
@@ -32,6 +40,7 @@ const GLOBAL_HOURLY_LIMIT = 20;
 const MAX_RESENDS = 2;
 const RESEND_COOLDOWN_MS = 10 * 60 * 1000;
 const TOKEN_RE = /^[A-Za-z0-9_-]{20,64}$/;
+const MAX_INSIDE_SAVES = 5;
 
 function makeHandler(deps = {}) {
   const d = {
@@ -77,12 +86,46 @@ function makeHandler(deps = {}) {
     res.status(200).json({
       domain: row.domain, result: row.result, createdAt: row.created_at,
       reference: "DQE-" + token.slice(0, 8).toUpperCase(),
+      questions: inside.QUESTIONS,
     });
+  }
+
+  async function saveInside(req, res, body) {
+    const token = String(body.token || "");
+    if (!TOKEN_RE.test(token)) return fail(res, 400, "BAD_TOKEN", "This report link isn't valid");
+    const v = inside.validate(body.answers);
+    if (!v.ok) return fail(res, 422, "BAD_ANSWERS", v.error);
+    const row = await d.estates.findByToken(token);
+    if (!row) return fail(res, 404, "NOT_FOUND", "We couldn't find this report");
+    const prev = (row.result && row.result.insideView) || null;
+    const saves = prev ? (prev.saves || 1) : 0;
+    if (saves >= MAX_INSIDE_SAVES) {
+      return fail(res, 429, "SAVE_LIMIT", "These answers have been changed several times already. Contact us to update them.", { contact: contactEmail() });
+    }
+    const year = new Date(row.created_at ? Date.parse(row.created_at) : d.now()).getUTCFullYear();
+    const view = {
+      answers: v.answers,
+      assessment: inside.assess(v.answers, { year }),
+      answeredAt: new Date(d.now()).toISOString(),
+      saves: saves + 1,
+    };
+    await d.estates.update(row.id, { result: { ...(row.result || {}), insideView: view } });
+    const to = process.env.NOTIFY_EMAIL;
+    if (to) {
+      try {
+        await d.send({ to, ...mailer.ownerInsideEmail({
+          domain: row.domain, view, first: !prev,
+          reference: "DQE-" + token.slice(0, 8).toUpperCase(), reportUrl: reportUrl(req, token),
+        }) });
+      } catch (e) { console.error("owner notify failed:", e.message); }
+    }
+    return res.status(200).json({ status: "saved", insideView: view });
   }
 
   async function postReport(req, res) {
     const body = jsonBody(req);
     if (body.website) return res.status(200).json({ status: "sent" }); // honeypot
+    if (body.answers !== undefined) return saveInside(req, res, body);
 
     const em = await d.checkWorkEmail(body.email);
     if (!em.ok) return fail(res, 422, em.code, em.error);
