@@ -120,6 +120,22 @@
   table.map td:first-child{white-space:nowrap;font-weight:600}
   @media (max-width:700px){ .areas{grid-template-columns:1fr} }
   @media print{ .areas{grid-template-columns:1fr 1fr} }
+  .callout{margin-top:14px;border:1px solid var(--cyan);border-radius:14px;padding:16px 18px;background:#1FB6C90F;
+           display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+  .callout b{display:block;font-size:15px;margin-bottom:3px} .callout span{color:var(--mute);font-size:13.5px}
+  .btn2{background:transparent;color:var(--cyan);border:1px solid var(--cyan)}
+  form.iv fieldset{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:10px;background:var(--card2)}
+  form.iv legend{font-weight:700;font-size:14px;padding:0 6px}
+  form.iv .help{color:var(--mute);font-size:12.5px;margin:2px 0 8px}
+  form.iv label{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;padding:4px 0;cursor:pointer}
+  form.iv input{margin-top:3px;accent-color:var(--cyan)}
+  .ivbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:6px}
+  .iverr{color:#ff8b8e;font-size:13px}
+  .window{border-radius:12px;padding:15px 17px;margin-bottom:12px;border:1px solid var(--line);background:var(--card2);break-inside:avoid}
+  .window .t{font-weight:800;font-size:15px;margin-bottom:4px}
+  .window p{color:var(--mute);font-size:13.5px}
+  table.iv td:nth-child(2),table.iv td:nth-child(5){white-space:normal}
+  @media print{ form.iv,.ivbar,.callout{display:none!important} }
   /* Stop the font turning "768x25519" into a multiplication sign in algorithm names. */
   td, .sub, .finding { font-feature-settings: "calt" 0; }
 </style>
@@ -128,7 +144,7 @@
 <div class="wrap">
   <div class="top">
     <a href="https://diarkaquantum.co.uk"><img src="https://diarkaquantum.co.uk/diarka-logo-header-180w.png" alt="Diarka Quantum"></a>
-    <button class="btn no-print" id="pdf" style="display:none">Save as PDF</button>
+    <span class="no-print"><a class="btn btn2" id="board" style="display:none;margin-right:8px">Board summary</a><button class="btn" id="pdf" style="display:none">Save as PDF</button></span>
   </div>
   <div id="state">Loading your estate report…</div>
   <div id="report"></div>
@@ -178,7 +194,7 @@ async function load(){
   catch(e){ return showState("We couldn't load your report just now. Please refresh in a moment."); }
   if(!r.ok) return showState(esc(data && data.error || "We couldn't find this report.") +
     `<br><br>Contact <a style="color:var(--cyan)" href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and we'll send it again.`);
-  render(data);
+  render(data, t);
 }
 function showState(html){ $("#state").innerHTML = html; }
 function fmtDay(iso){ return iso ? new Date(iso + (iso.length === 10 ? "T12:00:00Z" : "")).toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"}) : ""; }
@@ -234,13 +250,57 @@ function controlSection(P, sg){
       <tbody>${rows.join("")}</tbody></table></div>`;
 }
 
-function coverageSection(C){
-  if(!C) return "";
-  return `<h2>What this scan covered</h2>
-    <p class="sub">A full PQC readiness assessment covers ${C.total} areas. This scan checked the public part of ${C.publicChecked}. The other ${C.notVisible} sit inside your organisation and can't be seen from outside.</p>
-    <div class="areas">${C.areas.map(a => `<div class="area"><span>${esc(a.name)}</span>${a.seen === "public"
-      ? '<span class="tag t-info">Public part checked</span>' : '<span class="tag t-warn">Not visible from outside</span>'}</div>`).join("")}</div>`;
+const AREA_NAMES = { data: "Data and confidentiality", internal: "Internal networks and VPNs", identity: "Identity and access",
+  pki: "Certificates and PKI", keys: "Keys and HSMs", apps: "Applications and code signing", governance: "Governance and ownership" };
+const IV_TAG = { attention: ["t-vuln", "Needs action"], supplier: ["t-warn", "Depends on a supplier"], ok: ["t-ok", "Nothing urgent"], unknown: ["t-info", "Not known"] };
+const WIN_COLOUR = { exposed: "var(--p1)", rising: "var(--p2)", lower: "var(--ok)", unknown: "var(--blue)" };
+
+function ivForm(questions, answers){
+  answers = answers || {};
+  return `<form class="iv" id="ivform">${questions.map(q => `<fieldset><legend>${esc(q.text)}</legend>
+      ${q.help ? `<div class="help">${esc(q.help)}</div>` : ""}
+      ${q.options.map(o => {
+        const on = q.type === "multi" ? (answers[q.id] || []).includes(o.v) : answers[q.id] === o.v;
+        return `<label><input type="${q.type === "multi" ? "checkbox" : "radio"}" name="${esc(q.id)}" value="${esc(o.v)}"${on ? " checked" : ""}> <span>${esc(o.label)}</span></label>`;
+      }).join("")}</fieldset>`).join("")}
+    <div class="ivbar"><button class="btn" type="submit" id="ivsave">See my inside view</button><span class="iverr" id="iverr"></span></div></form>`;
 }
+
+function insideSection(data){
+  const Q = data.questions, view = data.result && data.result.insideView;
+  if(!Q || !Q.length) return "";
+  if(!view) return `<h2 id="inside">Add the inside view</h2>
+    <p class="sub">Eight questions, about three minutes. Your answers cover the areas this scan can't see from outside, and they're added to this report and its board summary. We don't verify them, so they're labelled as your answers. Skip any you can't answer.</p>
+    ${ivForm(Q)}`;
+  const s = view.assessment || {}, w = s.riskWindow;
+  const rows = (s.rows || []).map(r => `<tr><td>${esc(AREA_NAMES[r.area] || r.area)}</td><td>${esc(r.answer)}</td>
+      <td><span class="tag ${IV_TAG[r.status][0]}">${IV_TAG[r.status][1]}</span></td><td>${esc(r.finding)}</td><td>${esc(r.next)}</td></tr>`).join("");
+  return `<h2 id="inside">The inside view: your answers, not verified</h2>
+    <p class="sub">From your ${s.answered} of ${s.total} answers on ${fmtDay(String(view.answeredAt||"").slice(0,10))}: ${plural(s.attention, "finding needs", "findings need")} action, ${s.supplier} ${s.supplier === 1 ? "depends" : "depend"} on a supplier, and ${s.unknown} ${s.unknown === 1 ? "is" : "are"} not known yet. Unknowns are the first thing a cryptographic inventory removes.</p>
+    ${w ? `<div class="window" style="border-left:4px solid ${WIN_COLOUR[w.level]}"><div class="t">Risk window: ${esc(w.title)}</div><p>${esc(w.text)}</p></div>` : ""}
+    <div class="tablewrap"><table class="iv">
+      <thead><tr><th>Area</th><th>Your answer</th><th>Status</th><th>What it means</th><th>Next step</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <div class="ivbar no-print"><button class="btn btn2" type="button" id="ivedit">Change my answers</button></div>
+    <div id="iveditwrap" style="display:none;margin-top:12px">${ivForm(Q, view.answers)}</div>`;
+}
+
+function coverageSection(C, view){
+  if(!C) return "";
+  const answered = new Set(view && view.assessment ? view.assessment.areas : []);
+  const tagFor = (a) => a.seen === "public" && answered.has(a.id) ? '<span class="tag t-info">Public part checked, rest answered</span>'
+    : a.seen === "public" ? '<span class="tag t-info">Public part checked</span>'
+    : answered.has(a.id) ? '<span class="tag t-ok">Answered, not verified</span>'
+    : '<span class="tag t-warn">Not visible from outside</span>';
+  const nAns = C.areas.filter(a => a.seen !== "public" && answered.has(a.id)).length;
+  const left = C.notVisible - nAns;
+  return `<h2>What this scan covered</h2>
+    <p class="sub">A full PQC readiness assessment covers ${C.total} areas. This scan checked the public part of ${C.publicChecked}.${nAns
+      ? ` You answered questions on ${nAns} more, which we haven't verified.${left ? ` ${left} ${left === 1 ? "remains" : "remain"} unassessed.` : ""}`
+      : ` The other ${C.notVisible} sit inside your organisation and can't be seen from outside.`}</p>
+    <div class="areas">${C.areas.map(a => `<div class="area"><span>${esc(a.name)}</span>${tagFor(a)}</div>`).join("")}</div>`;
+}
+
 
 function actionsFor(s, hosts, P){
   const a = [];
@@ -278,7 +338,7 @@ function actionsFor(s, hosts, P){
   return a.slice(0, 3);
 }
 
-function render(data){
+function render(data, token){
   const R = data.result || {}, s = R.summary || {}, hosts = R.hosts || [];
   const ok = hosts.filter(h => h.status === "ok")
     .sort((a, b) => (b.issues || []).reduce((t, i) => t + (WEIGHT[i] || 0), 0) - (a.issues || []).reduce((t, i) => t + (WEIGHT[i] || 0), 0) || a.host.localeCompare(b.host));
@@ -374,6 +434,7 @@ function render(data){
 
   $("#state").style.display = "none";
   $("#pdf").style.display = "inline-block";
+  if(token){ const b = $("#board"); b.href = "board.html?t=" + encodeURIComponent(token); b.style.display = "inline-block"; }
   $("#report").innerHTML = `
     <div class="eyebrow">PQC estate scan</div>
     <h1>${esc(data.domain)}</h1>
@@ -392,6 +453,7 @@ function render(data){
 
     <h2>${["","First action","First two actions","First three actions"][actions.length]}</h2>
     <ol class="actions">${actions.map(x => `<li><b>${esc(x[0])}</b><span>${esc(x[1])}</span></li>`).join("")}</ol>
+    ${data.questions && !R.insideView ? `<div class="callout"><div><b>Add the inside view: eight questions, three minutes</b><span>Covers the areas this scan can't see, adds your risk window, and completes your one-page board summary.</span></div><a class="btn" href="#inside">Answer the questions</a></div>` : ""}
 
     ${controlSection(R.providers, R.signing)}
 
@@ -415,7 +477,8 @@ function render(data){
         <p>Everything migrated, including certificates and signatures, which are still classical on almost every public site today.</p></div>
     </div></div>
 
-    ${coverageSection(R.coverage)}
+    ${coverageSection(R.coverage, R.insideView)}
+    ${insideSection(data)}
 
     <h2>How this scan works, and what it can't see</h2>
     <p class="limits">${R.source === "ct"
@@ -433,6 +496,36 @@ function render(data){
       <a class="btn" href="mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("PQC estate report " + (data.reference||"") + " (" + data.domain + ")")}">Talk to Diarka Quantum</a>
       <span style="color:var(--mute);font-size:13px;margin-left:12px">${CONTACT_EMAIL}</span>
     </div>`;
+  wireInside(data, token);
+}
+
+function wireInside(data, token){
+  const edit = $("#ivedit");
+  if(edit) edit.addEventListener("click", () => { $("#iveditwrap").style.display = "block"; edit.style.display = "none"; });
+  const form = $("#ivform");
+  if(!form) return;
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const answers = {};
+    for(const q of data.questions){
+      const picked = [...form.querySelectorAll(`input[name="${q.id}"]:checked`)].map(i => i.value);
+      if(q.type === "multi"){ if(picked.length) answers[q.id] = picked; }
+      else if(picked.length) answers[q.id] = picked[0];
+    }
+    const err = $("#iverr"), btn = $("#ivsave");
+    if(answers.regulated && answers.regulated.includes("none") && answers.regulated.length > 1){ err.textContent = "\"None of these\" can't be combined with other answers."; return; }
+    if(!Object.keys(answers).length){ err.textContent = "Answer at least one question."; return; }
+    if(!token){ err.textContent = "Open this report from the link in your email to save answers."; return; }
+    btn.disabled = true; btn.textContent = "Saving…"; err.textContent = "";
+    try{
+      const r = await fetch(API_BASE.replace(/\/$/,"") + "/api/estate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, answers }) });
+      const out = await r.json().catch(() => ({}));
+      if(!r.ok){ err.textContent = out.error || "We couldn't save your answers just now. Please try again."; btn.disabled = false; btn.textContent = "See my inside view"; return; }
+      data.result.insideView = out.insideView;
+      render(data, token);
+      const target = document.getElementById("inside"); if(target) target.scrollIntoView();
+    }catch(e){ err.textContent = "We couldn't save your answers just now. Please try again."; btn.disabled = false; btn.textContent = "See my inside view"; }
+  });
 }
 </script>
 </body>
