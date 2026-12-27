@@ -276,7 +276,7 @@ function insideSection(data){
   const rows = (s.rows || []).map(r => `<tr><td>${esc(AREA_NAMES[r.area] || r.area)}</td><td>${esc(r.answer)}</td>
       <td><span class="tag ${IV_TAG[r.status][0]}">${IV_TAG[r.status][1]}</span></td><td>${esc(r.finding)}</td><td>${esc(r.next)}</td></tr>`).join("");
   return `<h2 id="inside">The inside view: your answers, not verified</h2>
-    <p class="sub">From your ${s.answered} of ${s.total} answers on ${fmtDay(String(view.answeredAt||"").slice(0,10))}: ${plural(s.attention, "finding needs", "findings need")} action, ${s.supplier} ${s.supplier === 1 ? "depends" : "depend"} on a supplier, and ${s.unknown} ${s.unknown === 1 ? "is" : "are"} not known yet. Unknowns are the first thing a cryptographic inventory removes.</p>
+    <p class="sub">From your ${s.answered} of ${s.total} answers on ${fmtDay(String(view.answeredAt||"").slice(0,10))}: ${plural(s.attention, "finding needs", "findings need")} action, ${s.supplier} ${s.supplier === 1 ? "depends" : "depend"} on a supplier${s.unknown ? `, and ${s.unknown} ${s.unknown === 1 ? "is" : "are"} not known yet. Unknowns are the first thing a cryptographic inventory removes.` : "."} None of this has been verified.</p>
     ${w ? `<div class="window" style="border-left:4px solid ${WIN_COLOUR[w.level]}"><div class="t">Risk window: ${esc(w.title)}</div><p>${esc(w.text)}</p></div>` : ""}
     <div class="tablewrap"><table class="iv">
       <thead><tr><th>Area</th><th>Your answer</th><th>Status</th><th>What it means</th><th>Next step</th></tr></thead>
