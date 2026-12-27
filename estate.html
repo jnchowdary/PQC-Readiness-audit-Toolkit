@@ -111,6 +111,15 @@
   .cols{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   @media (max-width:700px){ .tiles{grid-template-columns:repeat(2,1fr)} .cols{grid-template-columns:1fr} }
   @media print{ .tablewrap{overflow:visible} table{font-size:10.5px} td,th{padding:7px 8px} td.h{font-size:10.5px;min-width:0} .tiles{grid-template-columns:repeat(4,1fr)} th{background:#eef1f8} .n.ok,.n.bad,.n.warn{-webkit-print-color-adjust:exact;print-color-adjust:exact} .n.ok{color:#0f6e48} .n.bad{color:#b3261e} .n.warn{color:#8a5a00} }
+  .areas{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .area{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--card2);font-size:13px;display:flex;
+        justify-content:space-between;align-items:center;gap:10px;break-inside:avoid}
+  .area .tag{flex:0 0 auto}
+  td .small{display:block;color:var(--mute);font-size:11.5px;margin-top:3px;overflow-wrap:anywhere}
+  table.map td:nth-child(2),table.map td:nth-child(5){white-space:normal}
+  table.map td:first-child{white-space:nowrap;font-weight:600}
+  @media (max-width:700px){ .areas{grid-template-columns:1fr} }
+  @media print{ .areas{grid-template-columns:1fr 1fr} }
   /* Stop the font turning "768x25519" into a multiplication sign in algorithm names. */
   td, .sub, .finding { font-feature-settings: "calt" 0; }
 </style>
@@ -172,8 +181,68 @@ async function load(){
   render(data);
 }
 function showState(html){ $("#state").innerHTML = html; }
+function fmtDay(iso){ return iso ? new Date(iso + (iso.length === 10 ? "T12:00:00Z" : "")).toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"}) : ""; }
+const shortList = (arr, n) => arr.slice(0, n).map(esc).join(", ") + (arr.length > n ? ` and ${arr.length - n} more` : "");
 
-function actionsFor(s, hosts){
+// "Who controls your quantum readiness": one row per web provider, then mail, DNS and certificates.
+function controlSection(P, sg){
+  if(!P) return "";
+  const rows = [];
+  for(const g of P.web || []){
+    let found = g.https ? `<span class="tag ${g.pq === g.https ? "t-ok" : g.classical ? "t-vuln" : "t-warn"}">${g.pq} of ${g.https} post-quantum</span>` : "";
+    if(g.noHttps) found += `<span class="small">${plural(g.noHttps, "name")} without HTTPS</span>`;
+    let next;
+    if(!g.provider) next = `Run by your own team or a hosting partner${g.servers.length ? ` (server software: ${esc(g.servers.slice(0,3).join(", "))})` : ""}. Whoever runs it controls the fix.` +
+      (g.classical ? " These endpoints need your own action." : "");
+    else if(g.https && g.pq === g.https) next = `Done by ${esc(g.provider)}. Nothing to change; recheck after any migration.`;
+    else if(g.classical) next = `Ask ${esc(g.provider)} how to switch on hybrid ML-KEM (X25519MLKEM768), or look for the setting in your account. Often a setting, not a project.`;
+    else if(g.unknown) next = `Ask ${esc(g.provider)} to confirm post-quantum key exchange in writing.`;
+    else next = `Nothing to test over HTTPS here.`;
+    rows.push(`<tr><td>Websites and apps</td><td>${g.provider ? esc(g.provider) : "Not identified"}<span class="small">${shortList(g.hosts, 4)}</span></td><td>${found}</td><td>${next}</td></tr>`);
+  }
+  const m = P.mail;
+  if(m){
+    const who = m.provider ? esc(m.provider) : m.self ? "Your own mail servers" : "Not identified";
+    const found = m.tested ? `<span class="tag ${m.tested.pq ? "t-ok" : "t-vuln"}">${m.tested.pq ? "Post-quantum" : "Classical only"}</span><span class="small">Tested by Diarka on ${fmtDay(m.tested.date)}</span>`
+      : `<span class="tag t-info">Not tested</span><span class="small">Scanning platforms can't reach mail port 25</span>`;
+    const next = m.self ? "Your team controls this. STARTTLS needs OpenSSL 3.5 or later to offer hybrid ML-KEM."
+      : m.provider ? `Ask ${esc(m.provider)} when its mail servers will support post-quantum key exchange.`
+      : "Find out who runs these mail servers: they control the fix.";
+    rows.push(`<tr><td>Email</td><td>${who}<span class="small">${shortList(m.servers, 3)}</span></td><td>${found}</td><td>${next}</td></tr>`);
+  }
+  const n = P.dns;
+  if(n){
+    const dn = (sg && sg.dnssec) || {};
+    const found = dn.status === "signed" ? `<span class="tag t-info">Signed, classical</span><span class="small">${esc((dn.algorithms||[]).join(", "))}</span>`
+      : dn.status === "unvalidated" ? `<span class="tag t-warn">Keys published, not validating</span>`
+      : dn.status === "unsigned" ? `<span class="tag t-info">Not signed</span>` : `<span class="tag t-info">Not checked</span>`;
+    const who = n.provider ? esc(n.provider) : n.self ? "Your own name servers" : "Not identified";
+    const next = n.self ? "Your team runs your name servers, so DNS signing is yours to plan." :
+      `${n.provider ? esc(n.provider) : "Your DNS provider"} decides when post-quantum DNS signatures arrive. Nothing to do yet; add it to the supplier list for 2035.`;
+    rows.push(`<tr><td>DNS</td><td>${who}<span class="small">${shortList(n.servers, 2)}</span></td><td>${found}</td><td>${next}</td></tr>`);
+  }
+  if((P.certificates || []).length){
+    rows.push(`<tr><td>Certificates</td><td>${P.certificates.map(c => esc(c.issuer) + ` (${c.hosts})`).join("<br>")}</td>
+      <td><span class="tag t-info">Classical</span><span class="small">Like every public website today</span></td>
+      <td>Nothing yet. Keep renewal automated so the switch is quick when post-quantum certificates arrive.</td></tr>`);
+  }
+  if(!rows.length) return "";
+  return `<h2>Who controls your quantum readiness</h2>
+    <p class="sub">Most of an organisation's public cryptography is run by suppliers, not by its own team. This is who runs each part, what we measured, and who to ask. Providers are identified from public DNS records and the response headers any browser receives; where we couldn't tell, we say so.</p>
+    <div class="tablewrap"><table class="map">
+      <thead><tr><th>Part</th><th>Run by</th><th>What we found</th><th>Next step</th></tr></thead>
+      <tbody>${rows.join("")}</tbody></table></div>`;
+}
+
+function coverageSection(C){
+  if(!C) return "";
+  return `<h2>What this scan covered</h2>
+    <p class="sub">A full PQC readiness assessment covers ${C.total} areas. This scan checked the public part of ${C.publicChecked}. The other ${C.notVisible} sit inside your organisation and can't be seen from outside.</p>
+    <div class="areas">${C.areas.map(a => `<div class="area"><span>${esc(a.name)}</span>${a.seen === "public"
+      ? '<span class="tag t-info">Public part checked</span>' : '<span class="tag t-warn">Not visible from outside</span>'}</div>`).join("")}</div>`;
+}
+
+function actionsFor(s, hosts, P){
   const a = [];
   const attention = hosts.filter(h => h.status === "ok");
   if(s.certExpired) a.push([`Renew ${plural(s.certExpired, "expired certificate")}`, "Visitors to these endpoints already see security warnings. This is today's problem, before any quantum question."]);
@@ -192,6 +261,12 @@ function actionsFor(s, hosts){
   if(s.sshSha1) a.push([`Switch off SHA-1 algorithms on ${plural(s.sshSha1, "SSH server")}`, "SHA-1 key exchange or host-key signatures are deprecated today, before any quantum question."]);
   if(s.dnssecWeak) a.push(["Move DNSSEC signing to a current algorithm", "Your DNS is signed with a deprecated algorithm (SHA-1, MD5, DSA or GOST based). Your DNS provider can roll the keys to ECDSAP256SHA256."]);
   if(s.sshV1) a.push([`Switch off SSH protocol version 1 on ${plural(s.sshV1, "server")}`, "SSH version 1 has been broken for decades. Modern servers disable it by default; an upgrade or a one-line configuration change removes it."]);
+  const m = P && P.mail;
+  if(m && m.self) a.push(["Check post-quantum support on your own mail servers",
+    "Email is a prime harvest-now-decrypt-later target. Your team runs these servers, so you control the fix: their STARTTLS needs OpenSSL 3.5 or later to offer hybrid ML-KEM."]);
+  else if(m && m.provider) a.push([`Ask ${m.provider} when its mail servers will support post-quantum key exchange`,
+    "Email is a prime harvest-now-decrypt-later target, and your provider controls the encryption between mail servers. " +
+    (m.tested && !m.tested.pq ? `Our test on ${fmtDay(m.tested.date)} found classical key exchange only.` : "It can't be tested from outside, so ask for a date in writing.")]);
   if(s.certSoon) a.push([`Automate renewal for ${plural(s.certSoon, "certificate")} expiring within 30 days`, "Manual renewals are how certificates lapse."]);
   if(s.pqUnknown) a.push([`Ask your hosting providers about ${plural(s.pqUnknown, "endpoint")} we couldn't confirm`, "We couldn't confirm post-quantum support from outside. A quick yes or no from the provider settles it."]);
   if(s.privateAddr) a.push([`Review ${plural(s.privateAddr, "public DNS name")} pointing to internal addresses`, "They reveal internal structure to anyone who looks, and the systems behind them can't be checked from outside."]);
@@ -220,6 +295,13 @@ function render(data){
   else if(pct >= 50){ colour="var(--p2)"; headline=`${s.pqYes} of ${s.https} public endpoints use post-quantum key exchange`; blurb="Part of your public estate is protected. The rest still uses classical key exchange only, which a sufficiently capable quantum computer is expected to break."; }
   else { colour="var(--p1)"; headline=`${s.pqYes} of ${s.https} public endpoints use post-quantum key exchange`; blurb="Most of your public estate uses classical key exchange only, which a sufficiently capable quantum computer is expected to break. Most organisations are in this position today."; }
 
+  // Say plainly when the post-quantum result comes from providers.
+  const P = R.providers;
+  if(P && s.pqViaProvider && pct >= 50){
+    const names = (P.web || []).filter(g => g.provider && g.pq).map(g => g.provider);
+    blurb += ` ${s.pqViaProvider === s.pqYes ? (s.pqYes === 1 ? "That endpoint sits" : "All of them sit") : `${s.pqViaProvider} of them sit`} with external providers (${esc(names.slice(0,3).join(", "))}) that run the encryption for you, so this result reflects their work as much as yours.`;
+  }
+
   const tags = (h) => (h.issues && h.issues.length ? h.issues : []).map(i => `<span class="tag ${ISSUE[i][0]}">${ISSUE[i][1]}</span>`).join("") ||
                       '<span class="tag t-ok">No issues</span>';
   const date = (iso) => iso ? new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}) : "n/a";
@@ -240,7 +322,7 @@ function render(data){
      <p class="sub">These public names point to private network addresses, so they can't be checked from outside, and they reveal internal structure to anyone who looks.</p>
      ${list(priv, h => esc(h.host))}</div>`);
   if((R.mx||[]).length) notChecked.push(`<div class="finding"><div class="head"><span class="k">Mail servers (${R.mx.length})</span><span class="tag t-info">Not checked</span></div>
-     <p class="sub">Email is a prime harvest-now-decrypt-later target. Mail servers negotiate encryption over STARTTLS on port 25, which this online scanner can't test. A full audit covers them.</p>
+     <p class="sub">Email is a prime harvest-now-decrypt-later target. Mail servers negotiate encryption over STARTTLS on port 25, which this online scanner can't test.${R.providers && R.providers.mail && R.providers.mail.provider ? " Run by " + esc(R.providers.mail.provider) + ": see who controls your quantum readiness above." : ""} A full audit covers them.</p>
      ${list(R.mx, m => esc(m))}</div>`);
   if(s.overCap) notChecked.push(`<div class="finding"><div class="head"><span class="k">Not scanned: over the ${R.limits ? R.limits.maxHosts : 40}-endpoint limit (${s.overCap})</span></div>
      <p class="sub">Your estate is larger than this free scan covers. ${s.overCap > (R.overCapSample||[]).length ? "First " + (R.overCapSample||[]).length + " shown." : ""}</p>
@@ -285,7 +367,7 @@ function render(data){
       <div class="finding"><div class="head"><span class="k">DKIM email signing (${dk.length} found)</span></div><ul class="plain">${dkLines}</ul>${dkNote}</div>`;
   }
 
-  const actions = actionsFor(s, hosts);
+  const actions = actionsFor(s, hosts, R.providers);
   const m2031 = pct === 100
     ? "Key exchange across your public web estate is done. Internal systems and mail decide whether you meet this milestone."
     : "Internet-facing services carrying sensitive data are likely to fall in the priority group. The classical-only endpoints above are early candidates.";
@@ -311,6 +393,8 @@ function render(data){
     <h2>${["","First action","First two actions","First three actions"][actions.length]}</h2>
     <ol class="actions">${actions.map(x => `<li><b>${esc(x[0])}</b><span>${esc(x[1])}</span></li>`).join("")}</ol>
 
+    ${controlSection(R.providers, R.signing)}
+
     <h2>Every endpoint we checked</h2>
     <p class="sub">Most urgent first. "Post-quantum" means the endpoint accepted hybrid ML-KEM key exchange (X25519MLKEM768). Certificates are classical across the public web today; that is expected.</p>
     ${ok.length ? `<div class="tablewrap"><table>
@@ -331,16 +415,19 @@ function render(data){
         <p>Everything migrated, including certificates and signatures, which are still classical on almost every public site today.</p></div>
     </div></div>
 
+    ${coverageSection(R.coverage)}
+
     <h2>How this scan works, and what it can't see</h2>
     <p class="limits">${R.source === "ct"
       ? "We found your public hostnames in Certificate Transparency logs, the public record of every TLS certificate issued for your domain, then checked each one that still exists in DNS."
       : "The Certificate Transparency service was unavailable when this scan ran, so we checked a list of common hostnames (www, mail, vpn, portal and others) instead. A repeat scan may find more."}
-      Each endpoint was checked from outside, exactly as any visitor's browser would connect.${R.ssh ? " SSH servers were read on port 22 without logging in, and signing keys were read from public DNS." : ""} The scan can't see internal systems, code,
+      Each endpoint was checked from outside, exactly as any visitor's browser would connect.${R.providers ? " Providers were identified from DNS records and the headers of one ordinary page request." : ""}${R.ssh ? " SSH servers were read on port 22 without logging in, and signing keys were read from public DNS." : ""} The scan can't see internal systems, code,
       document and code signing, key management, suppliers, or how long your data must stay confidential. Those decide what to fix first,
       and they are what a full Diarka PQC Readiness Audit covers.</p>
 
     <div class="cta">
       <h3>Turn this into a migration plan</h3>
+      ${R.providers ? `<p>Your public systems are largely run by your suppliers${s.pqViaProvider ? ", and some have already done the post-quantum work for you" : ""}. The 2028 inventory, your suppliers' gaps and everything inside your network are still open. That's where we help.</p>` : ""}
       <p>A Diarka PQC Readiness Audit extends this public scan inside your organisation and delivers a complete cryptographic inventory,
         a four-axis risk register and a board-ready migration roadmap mapped to the NCSC 2028 to 2035 timeline.</p>
       <a class="btn" href="mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("PQC estate report " + (data.reference||"") + " (" + data.domain + ")")}">Talk to Diarka Quantum</a>
